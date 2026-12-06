@@ -33,6 +33,11 @@
   status = 200
 
 [[redirects]]
+  from = "/api/reference/chat"
+  to = "/.netlify/functions/reference-chat"
+  status = 200
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

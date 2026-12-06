@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 
 from agents import MCPClinVarClient, MCPFaersClient, run_investigation
 from mcp_clients.router import MCPClientError, MCPValidationError, call_mcp_tool
+from rag_core import harness, read_trace
 
 
 ROOT = Path(__file__).parent
@@ -197,6 +198,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send(b'{"status":"ok","mcp":true}', "application/json; charset=utf-8")
             return
+        if path == "/api/reference/trace":
+            self._send(json.dumps({"trace": read_trace()}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            return
         if path == "/api/mcp/catalog":
             try:
                 from mcp_clients.router import list_mcp_catalog
@@ -253,6 +257,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/mcp/dossier":
             self._handle_mcp_dossier()
+            return
+        if path == "/api/reference/chat":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                question = str(payload.get("question", "")).strip()
+                if not question:
+                    raise ValueError("Введите вопрос")
+                result = harness(question, int(payload.get("top_k", 3)), float(payload.get("threshold", 0.12)), int(payload.get("max_steps", 5)), str(payload.get("permission", "allow")))
+                self._send(json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            except (ValueError, TypeError) as exc:
+                self._send(json.dumps({"error": str(exc)}, ensure_ascii=False).encode(), "application/json; charset=utf-8", 400)
             return
         if path != "/api/investigate":
             self._send(b"Not found", "text/plain; charset=utf-8", 404)

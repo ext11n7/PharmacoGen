@@ -4,6 +4,28 @@ const copy = {
 };
 
 const $ = (selector) => document.querySelector(selector);
+function setupSuggestions(inputSelector, listSelector, kind) {
+  const input = $(inputSelector), list = $(listSelector);
+  let timer, requestId = 0;
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    const term = input.value.trim(), id = ++requestId;
+    if (term.length < 2) { list.replaceChildren(); return; }
+    timer = setTimeout(async () => {
+      try {
+        const url = kind === 'gene'
+          ? `https://clinicaltables.nlm.nih.gov/api/ncbi_genes/v3/search?terms=${encodeURIComponent(term)}&maxList=30`
+          : `https://rxnav.nlm.nih.gov/REST/approximateTerm.json?term=${encodeURIComponent(term)}&maxEntries=10`;
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('unavailable');
+        const data = await response.json();
+        if (id !== requestId) return;
+        const entries = kind === 'gene' ? (data[3] || []).filter(row => row[5] === 'protein-coding').map(row => ({value: row[3], label: row[4]})) : (data.approximateGroup?.candidate || []).filter(item => item.name).map(item => ({value: item.name, label: item.name}));
+        list.replaceChildren(...entries.map(entry => { const option = document.createElement('option'); option.value = entry.value; option.label = entry.label || ''; return option; }));
+      } catch { if (id === requestId) list.replaceChildren(); }
+    }, 350);
+  });
+}
 const state = { lang: localStorage.getItem('pg-lang') || 'ru', theme: localStorage.getItem('pg-theme') || 'light', report: null };
 let lastPayload = null;
 
@@ -107,9 +129,11 @@ function downloadReport() { if (!state.report) { toast(t('empty_input')); return
 function renderDossierOutput(dossier) {
   const synthesis = dossier.synthesis || {}, quality = dossier.quality?.details || {};
   const variants = dossier.prioritized_variants || [];
+  const literature = dossier.literature?.details || {};
+  const hypotheses = dossier.hypotheses?.details?.hypotheses || [];
   const stages = dossier.workflow || {};
   const steps = dossier.next_steps || [];
-  return `<div class="dossier-result-head"><div><span class="eyebrow">MCP · ГОТОВО</span><strong>${esc(synthesis.summary || 'Досье собрано')}</strong><small>${esc(stages.completed || 0)} из ${esc(stages.total || 0)} этапов выполнено</small></div><span class="dossier-priority">${esc(synthesis.details?.priority || 'не определён')}</span></div><div class="dossier-result-grid"><div><span>КАЧЕСТВО СРЕЗА</span><strong>${esc(quality.quality_score ?? '—')}%</strong></div><div><span>ИСТОЧНИКИ</span><strong>${esc(synthesis.details?.available_sources ?? '—')} / 2</strong></div><div><span>ВАРИАНТЫ</span><strong>${esc(variants.length)}</strong></div></div>${variants.length ? `<div class="dossier-variants"><span class="eyebrow">ПРИОРИТЕТНАЯ ПРОВЕРКА</span>${variants.map((item) => `<div><strong>${esc(item.details?.variant || 'вариант')}</strong><span>${esc(item.summary || '')}</span></div>`).join('')}</div>` : ''}<div class="dossier-next"><span class="eyebrow">ЧТО ДЕЛАТЬ ДАЛЬШЕ</span><ol>${steps.slice(0, 5).map((step) => `<li>${esc(step)}</li>`).join('')}</ol></div><p class="dossier-disclaimer">${esc(dossier.limitations?.[0] || 'Результат предназначен для исследовательской проверки.')}</p>`;
+  return `<div class="dossier-result-head"><div><span class="eyebrow">MCP · ГОТОВО</span><strong>${esc(dossier.hypotheses?.summary || synthesis.summary || 'Досье собрано')}</strong><small>${esc(stages.completed || 0)} из ${esc(stages.total || 0)} этапов выполнено</small></div><span class="dossier-priority">${esc(synthesis.details?.priority || 'не определён')}</span></div><div class="dossier-result-grid"><div><span>КАЧЕСТВО СРЕЗА</span><strong>${esc(quality.quality_score ?? '—')}%</strong></div><div><span>ИСТОЧНИКИ</span><strong>${esc(synthesis.details?.available_sources ?? '—')} / 2</strong></div><div><span>ПУБЛИКАЦИИ</span><strong>${esc(literature.total ?? 0)}</strong></div><div><span>ГИПОТЕЗЫ</span><strong>${esc(hypotheses.length)}</strong></div></div>${hypotheses.length ? `<div class="dossier-hypotheses"><span class="eyebrow">РАБОЧИЕ ГИПОТЕЗЫ</span>${hypotheses.map((item, index) => `<article class="dossier-hypothesis"><div class="dossier-hypothesis-head"><span>0${index + 1} · ${esc(item.type || 'проверка')}</span><em>${esc(item.confidence || 'не определена')}</em></div><strong>${esc(item.statement || '')}</strong><p><b>Основание:</b> ${esc(item.basis || '')}</p><small><b>Следующий шаг:</b> ${esc(item.next_step || '')}</small></article>`).join('')}</div>` : ''}${literature.records?.length ? `<div class="dossier-literature"><span class="eyebrow">НАЙДЕННЫЕ ПУБЛИКАЦИИ</span>${literature.records.slice(0, 3).map((item) => `<a class="dossier-literature-item" href="${esc(item.url || '#')}" target="_blank" rel="noreferrer"><strong>${esc(item.title || 'Публикация без заголовка')}</strong><span>${esc(item.journal || '')} · ${esc(item.pubdate || '')} ↗</span></a>`).join('')}</div>` : ''}${variants.length ? `<div class="dossier-variants"><span class="eyebrow">ПРИОРИТЕТНАЯ ПРОВЕРКА</span>${variants.map((item) => `<div><strong>${esc(item.details?.variant || 'вариант')}</strong><span>${esc(item.summary || '')}</span></div>`).join('')}</div>` : ''}<div class="dossier-next"><span class="eyebrow">ЧТО ДЕЛАТЬ ДАЛЬШЕ</span><ol>${steps.slice(0, 5).map((step) => `<li>${esc(step)}</li>`).join('')}</ol></div><p class="dossier-disclaimer">${esc(dossier.limitations?.[0] || 'Результат предназначен для исследовательской проверки.')}</p>`;
 }
 function syncMcpDossier(dossier) {
   const result = $('#mcpToolResult');
@@ -124,7 +148,7 @@ async function runMcpDossier(report) {
   button.disabled = true;
   button.querySelector('.button-label').textContent = 'MCP собирает досье…';
   output.classList.remove('hidden');
-  output.innerHTML = '<div class="dossier-loading"><span></span><p>MCP последовательно проверяет источники и варианты…</p></div>';
+  output.innerHTML = '<div class="dossier-loading"><span></span><p>MCP ищет публикации, сопоставляет данные и формирует гипотезы…</p></div>';
   try {
     const response = await fetch('/api/mcp/dossier', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ report, source: mcpState.source === 'external' ? 'stdio' : mcpState.source }) });
     const dossier = await response.json();
@@ -150,6 +174,8 @@ const mcpToolGuides = {
   synthesize_evidence_tool: { what: 'Анализирует сводку текущего исследования после работы FAERS и ClinVar.', result: 'Показывает состояние сигналов, приоритет проверки и следующий шаг без медицинского вывода.' },
   prioritize_variant_review_tool: { what: 'Выбирает приоритет ручной проверки варианта из записи ClinVar.', result: 'Учитывает классификацию, статус проверки и связанные признаки.' },
   audit_evidence_quality_tool: { what: 'Проверяет, достаточно ли полон собранный срез для исследовательского просмотра.', result: 'Возвращает оценку полноты и конкретный список пробелов.' },
+  search_pharmacogenetic_literature_tool: { what: 'Самостоятельно ищет публикации PubMed по препарату, гену и варианту из текущего исследования.', result: 'Возвращает число найденных публикаций, заголовки и ссылки для проверки.' },
+  formulate_hypotheses_tool: { what: 'Собирает FAERS, ClinVar и найденную литературу в несколько проверяемых гипотез.', result: 'Показывает формулировку, уверенность, основание и следующий шаг для каждой гипотезы.' },
   'search-medical-literature': { what: 'Ищет публикации по препарату, гену или клиническому вопросу.', result: 'Возвращает найденные статьи и сведения для дальнейшей проверки.' },
   'get-drug-details': { what: 'Запрашивает сведения о препарате из внешнего медицинского источника.', result: 'Возвращает найденные записи и основные характеристики.' },
 };
@@ -398,4 +424,6 @@ $('#mcpToolForm').addEventListener('submit', callMcpTool);
 $('#mcpUseResearch').addEventListener('click', prefillMcpFromResearch);
 $('#mcpAnalyzeReport').addEventListener('click', analyzeCurrentReport);
 applyTheme(); applyLanguage(); bindGlare(); setLoading(false);
+setupSuggestions('#drugInput', '#drugSuggestions', 'drug');
+setupSuggestions('#geneInput', '#geneSuggestions', 'gene');
 loadMcpCatalog();

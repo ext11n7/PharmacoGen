@@ -6,5 +6,7 @@ work/
 *.pyc
 .env
 .netlify
+rag_store.sqlite3
+trace.jsonl
 
 node_modules/

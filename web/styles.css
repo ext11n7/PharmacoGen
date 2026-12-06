@@ -388,15 +388,27 @@ h1 { max-width: 850px; margin-bottom: 22px; font-size: clamp(3.3rem, 5.8vw, 6.35
 .dossier-result-head strong { display: block; margin-top: 6px; color: var(--text); font-size: 16px; line-height: 1.3; }
 .dossier-result-head small { display: block; margin-top: 6px; color: var(--muted); font-size: 10px; }
 .dossier-priority { border: 1px solid var(--line-strong); border-radius: 999px; padding: 6px 10px; color: var(--text); font-size: 10px; }
-.dossier-result-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+.dossier-result-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
 .dossier-result-grid > div { display: grid; gap: 5px; border: 1px solid var(--line); border-radius: 7px; padding: 10px; background: var(--surface-soft); }
 .dossier-result-grid span { color: var(--quiet); font-size: 9px; letter-spacing: .08em; }
 .dossier-result-grid strong { color: var(--text); font-size: 18px; }
+/* These derived percentages were not validated as measures of evidence quality. */
+.signal-overview { display: none !important; }
 .dossier-variants, .dossier-next { margin-top: 15px; }
 .dossier-variants > div { display: grid; gap: 3px; border-top: 1px solid var(--line); padding: 9px 0; }
 .dossier-variants strong { color: var(--text); font-size: 11px; }
 .dossier-variants div span { color: var(--muted); font-size: 10px; }
 .dossier-next ol { display: grid; gap: 6px; margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 10px; line-height: 1.45; }
+.dossier-hypotheses, .dossier-literature { display: grid; gap: 9px; margin-top: 17px; }
+.dossier-hypothesis { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--surface-soft); }
+.dossier-hypothesis-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--quiet); font-size: 9px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+.dossier-hypothesis-head em { border: 1px solid var(--line-strong); border-radius: 999px; padding: 4px 7px; color: var(--text); font-size: 9px; font-style: normal; letter-spacing: 0; text-transform: none; }
+.dossier-hypothesis > strong { display: block; margin-top: 9px; color: var(--text); font-size: 12px; line-height: 1.4; }
+.dossier-hypothesis p, .dossier-hypothesis small { display: block; margin: 8px 0 0; color: var(--muted); font-size: 10px; line-height: 1.45; }
+.dossier-hypothesis b { color: var(--text); font-weight: 700; }
+.dossier-literature-item { display: grid; gap: 5px; border-top: 1px solid var(--line); padding: 9px 0 0; color: var(--text); text-decoration: none; }
+.dossier-literature-item strong { font-size: 11px; line-height: 1.35; }
+.dossier-literature-item span { color: var(--muted); font-size: 9px; }
 .dossier-disclaimer { margin-top: 14px !important; color: var(--quiet) !important; font-size: 9px !important; }
 .dossier-loading { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; }
 .dossier-loading span { width: 10px; height: 10px; border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
@@ -415,7 +427,7 @@ h1 { max-width: 850px; margin-bottom: 22px; font-size: clamp(3.3rem, 5.8vw, 6.35
   .mcp-heading-actions { align-items: flex-start; flex-direction: column; gap: 8px; }
   .mcp-dossier-card { grid-template-columns: 1fr; }
   .dossier-button { width: 100%; }
-  .dossier-result-grid { grid-template-columns: 1fr; }
+  .dossier-result-grid { grid-template-columns: repeat(2, 1fr); }
   .mcp-manual-mode summary { align-items: flex-start; flex-wrap: wrap; }
   .mcp-manual-mode summary small { width: 100%; margin-left: 0; }
 }
