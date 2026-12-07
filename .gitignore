@@ -6,6 +6,8 @@ work/
 *.pyc
 .env
 .netlify
+.codex-build/
+output/
 rag_store.sqlite3
 trace.jsonl
 

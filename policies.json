@@ -2,5 +2,9 @@
   "rag.search": "allow",
   "answer.check_citations": "allow",
   "harness.guard": "allow",
-  "external.read": "ask"
+  "external.read": "ask",
+  "harness.scan": "allow",
+  "harness.catalog": "allow",
+  "harness.read_skill": "allow",
+  "harness.run_script": "allow"
 }

@@ -39,12 +39,22 @@ question = st.chat_input("Задайте вопрос по корпусу, на�
 if question:
     st.session_state.messages.append({"role": "user", "content": question})
     result = harness(question, int(top_k), float(threshold), int(max_steps), permission)
-    if result["stopped"] and result["answer"] is None:
+    if result.get("awaiting_confirmation"):
+        st.session_state.pending_question = question
+        content = f"Поиск остановлен на шаге {result['stop_step']}: {result['stop_reason']}"
+    elif result["stopped"] and result["answer"] is None:
         content = "Цикл остановлен. Ответ-рекомендация не показывается."
     else:
         content = result["answer"] or "Нет в базе фрагментов, на которых можно построить ответ."
     if result.get("model"):
         content += f"\n\n_Сформировано с поддержкой {result['model']['provider']} · {result['model']['model']}. Факты ограничены найденными фрагментами._"
+    st.session_state.messages.append({"role": "assistant", "content": content, "found": result.get("found"), "stop": result.get("stop_reason"), "step": result.get("stop_step")})
+    st.rerun()
+
+if st.session_state.get("pending_question") and st.button("Разрешить поиск по этому вопросу"):
+    pending = st.session_state.pop("pending_question")
+    result = harness(pending, int(top_k), float(threshold), int(max_steps), "ask", confirmed=True)
+    content = result.get("answer") or "Цикл остановлен. Ответ-рекомендация не показывается."
     st.session_state.messages.append({"role": "assistant", "content": content, "found": result.get("found"), "stop": result.get("stop_reason"), "step": result.get("stop_step")})
     st.rerun()
 
@@ -54,4 +64,4 @@ st.caption("Одна строка JSONL на шаг. В трассу не зап
 st.code("\n".join(json.dumps(item, ensure_ascii=False) for item in read_trace()) or "Трасса пока пуста.", language="json")
 
 with st.expander("Проверка индекса"):
-    st.json({"build_index": {"chunks": len(CORPUS), "outdated_chunk": "CPIC-WARFARIN-2021-01"}, "search_example": search("warfarin CYP2C9")})
+    st.json({"build_index": {"chunks": len(CORPUS), "outdated_chunk": "CPIC-WARFARIN-2011-01"}, "search_example": search("warfarin CYP2C9")})

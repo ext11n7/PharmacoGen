@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import hashlib
+import asyncio
 import json
 import math
 import os
 import re
 import sqlite3
 import requests
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -25,15 +26,29 @@ class Chunk:
     version: str
     year: int
     text: str
+    url: str
     current: bool = True
 
 
-CORPUS = [
-    Chunk("CPIC-WARFARIN-2024-01", "CPIC warfarin guideline", "2024.1", 2024, "Для варфарина генотипы CYP2C9 и VKORC1 учитывают вместе с клиническими данными. Руководство описывает фармакогенетическую информацию и не заменяет наблюдение пациента, оценку взаимодействий и контроль INR."),
-    Chunk("CPIC-WARFARIN-2021-01", "CPIC warfarin guideline", "2021.1", 2021, "Для варфарина генотип CYP2C9 может учитываться при выборе начальной стратегии. Перед применением необходимо проверить актуальность редакции и клинические ограничения.", False),
-    Chunk("FDA-WARFARIN-LABEL-2023-02", "FDA warfarin label", "2023.2", 2023, "Маркировка варфарина указывает на необходимость учитывать CYP2C9 и VKORC1 как часть совокупности факторов. Дозирование требует клинического контроля INR; один генотип не определяет дозу самостоятельно."),
-    Chunk("CPIC-PHARMACOGENOMICS-2024-03", "CPIC pharmacogenomics overview", "2024.3", 2024, "Фармакогенетические рекомендации следует читать вместе с областью применимости, уровнем доказательств, сопутствующими лекарствами и характеристиками конкретного пациента."),
-]
+def load_corpus() -> list[Chunk]:
+    chunks: list[Chunk] = []
+    for path in sorted((ROOT / "knowledge_base").glob("*.json")):
+        document = json.loads(path.read_text(encoding="utf-8"))
+        paragraphs = [part.strip() for part in re.split(r"\n\s*\n", document["text"]) if part.strip()]
+        for index, paragraph in enumerate(paragraphs, start=1):
+            chunks.append(Chunk(
+                chunk_id=f"{document['document_id']}-{index:02d}",
+                source=document["source"],
+                version=document["version"],
+                year=int(document["year"]),
+                text=paragraph,
+                url=document["url"],
+                current=bool(document["current"]),
+            ))
+    return chunks
+
+
+CORPUS = load_corpus()
 
 
 def _source_search(query: str) -> list[dict[str, Any]]:
@@ -45,7 +60,7 @@ def _source_search(query: str) -> list[dict[str, Any]]:
             continue
         overlap = query_tokens.intersection(_tokens(chunk.text))
         if overlap:
-            matches.append({"id": chunk.chunk_id, "source": chunk.source, "version": chunk.version, "year": chunk.year, "text": chunk.text, "current": True, "score": round(len(overlap) / max(len(query_tokens), 1), 4), "matched_terms": sorted(overlap)})
+            matches.append({"id": chunk.chunk_id, "source": chunk.source, "version": chunk.version, "year": chunk.year, "url": chunk.url, "text": chunk.text, "current": True, "score": round(len(overlap) / max(len(query_tokens), 1), 4), "matched_terms": sorted(overlap)})
     return sorted(matches, key=lambda item: item["score"], reverse=True)
 
 
@@ -95,21 +110,37 @@ def _cosine(left: list[float], right: list[float]) -> float:
 
 def build_index() -> dict[str, Any]:
     connection = sqlite3.connect(DB_PATH)
-    connection.execute("CREATE TABLE IF NOT EXISTS chunks (id TEXT PRIMARY KEY, source TEXT, version TEXT, year INTEGER, text TEXT, current INTEGER, vector TEXT)")
+    connection.execute("CREATE TABLE IF NOT EXISTS chunks (id TEXT PRIMARY KEY, source TEXT, version TEXT, year INTEGER, text TEXT, url TEXT, current INTEGER, vector TEXT)")
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(chunks)")}
+    if "url" not in columns:
+        connection.execute("DROP TABLE chunks")
+        connection.execute("CREATE TABLE chunks (id TEXT PRIMARY KEY, source TEXT, version TEXT, year INTEGER, text TEXT, url TEXT, current INTEGER, vector TEXT)")
     connection.execute("DELETE FROM chunks")
     for chunk in CORPUS:
-        connection.execute("INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?, ?)", (chunk.chunk_id, chunk.source, chunk.version, chunk.year, chunk.text, int(chunk.current), json.dumps(_embedding(chunk.text))))
+        connection.execute("INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (chunk.chunk_id, chunk.source, chunk.version, chunk.year, chunk.text, chunk.url, int(chunk.current), json.dumps(_embedding(chunk.text))))
     connection.commit()
     connection.close()
     return {"chunks": len(CORPUS), "current": sum(chunk.current for chunk in CORPUS), "outdated": sum(not chunk.current for chunk in CORPUS)}
 
 
-def search(query: str, top_k: int = 3, threshold: float = 0.12) -> dict[str, Any]:
+def _index_is_current() -> bool:
     if not DB_PATH.exists():
+        return False
+    try:
+        connection = sqlite3.connect(DB_PATH)
+        rows = connection.execute("SELECT id, version, current FROM chunks").fetchall()
+        connection.close()
+        return set(rows) == {(chunk.chunk_id, chunk.version, int(chunk.current)) for chunk in CORPUS}
+    except sqlite3.Error:
+        return False
+
+
+def search(query: str, top_k: int = 3, threshold: float = 0.12) -> dict[str, Any]:
+    if not _index_is_current():
         build_index()
     query_vector = _embedding(query)
     connection = sqlite3.connect(DB_PATH)
-    rows = connection.execute("SELECT id, source, version, year, text, current, vector FROM chunks").fetchall()
+    rows = connection.execute("SELECT id, source, version, year, text, url, current, vector FROM chunks").fetchall()
     connection.close()
     ranked = []
     query_tokens = set(_tokens(query))
@@ -118,11 +149,11 @@ def search(query: str, top_k: int = 3, threshold: float = 0.12) -> dict[str, Any
         overlap = query_tokens.intersection(document_tokens)
         if not overlap:
             continue
-        score = _cosine(query_vector, json.loads(row[6]))
+        score = _cosine(query_vector, json.loads(row[7]))
         lexical_score = len(overlap) / max(len(query_tokens), 1)
         score = (score * 0.65) + (lexical_score * 0.35)
         if score >= threshold:
-            ranked.append({"id": row[0], "source": row[1], "version": row[2], "year": row[3], "text": row[4], "current": bool(row[5]), "score": round(score, 4), "matched_terms": sorted(overlap)})
+            ranked.append({"id": row[0], "source": row[1], "version": row[2], "year": row[3], "text": row[4], "url": row[5], "current": bool(row[6]), "score": round(score, 4), "matched_terms": sorted(overlap)})
     ranked.sort(key=lambda item: item["score"], reverse=True)
     visible = [item for item in ranked if item["current"]][:top_k]
     fallback = _source_search(query) if not visible else []
@@ -144,11 +175,13 @@ def generate_grounded_answer(question: str, found: list[dict[str, Any]]) -> dict
     model = os.environ.get("PHARMACOGEN_LLM_MODEL", "qwen/qwen3.8-27b").strip()
     allowed = [item["id"] for item in found]
     system = (
-        "Ты справочный редактор. Отвечай только по переданным фрагментам. "
-        "Не используй память, не добавляй числа, диагнозы, дозы, персональный риск или рекомендации. "
-        "Если фрагмент этого не подтверждает, напиши, что данных нет. "
+        "Ты объясняешь найденные материалы студенту понятным русским языком. "
+        "Дай развернутый, но компактный ответ из четырёх абзацев: «Короткий ответ», «Что говорят фрагменты», "
+        "«Чего из них заключить нельзя», «Источники». Каждый фактический абзац снабди точным ID. "
+        "Используй только переданные фрагменты; не используй память, не добавляй неподтверждённые числа, "
+        "коды, дозы, диагнозы, риск или рекомендации. Если сведений нет, прямо скажи это. "
         "Верни только JSON: {answer:string, citations:[string]}. "
-        f"Каждый citation обязан быть одним из: {allowed}."
+        f"В citations допустимы только эти ID: {allowed}."
     )
     evidence = [{key: item[key] for key in ("id", "source", "version", "year", "text")} for item in found]
     try:
@@ -166,7 +199,7 @@ def generate_grounded_answer(question: str, found: list[dict[str, Any]]) -> dict
         payload = json.loads(content)
         answer = payload.get("answer")
         citations = payload.get("citations")
-        if not isinstance(answer, str) or not answer.strip() or not isinstance(citations, list) or not citations or any(item not in allowed for item in citations):
+        if not isinstance(answer, str) or len(answer.strip()) < 80 or not isinstance(citations, list) or not citations or any(item not in allowed for item in citations):
             return None
         citation_check = check_citations(answer + " " + " ".join(citations), found)
         if not citation_check["ok"]:
@@ -176,11 +209,22 @@ def generate_grounded_answer(question: str, found: list[dict[str, Any]]) -> dict
         return None
 
 
+def _trace_safe(value: Any, key: str = "") -> Any:
+    if isinstance(value, dict):
+        return {str(name): _trace_safe(item, str(name)) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_trace_safe(item, key) for item in value]
+    if not isinstance(value, str) or key in {"id", "fragment_ids", "found_ids", "pmid", "version", "source"}:
+        return value
+    value = re.sub(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[почта скрыта]", value, flags=re.I)
+    value = re.sub(r"(?<!\w)(?:\+?\d[\d ()-]{8,}\d)(?!\w)", "[контакт скрыт]", value)
+    value = re.sub(r"\b\d{6,}\b", "[идентификатор скрыт]", value)
+    return re.sub(r"(?i)((?:пациент(?:а|у|ом)?|patient)\s+)(?:[А-ЯЁ][а-яё-]+|[A-Z][a-z-]+)(?:\s+(?:[А-ЯЁ][а-яё-]+|[A-Z][a-z-]+)){1,2}", r"\1[имя скрыто]", value)
+
+
 def append_trace(step: int, tool: str, arguments: dict[str, Any], result: Any, stop_reason: str | None = None) -> None:
-    # Keep free text out of the trace if a user accidentally pastes a personal identifier.
-    safe_arguments = re.sub(r"\b\d{6,}\b", "[данные скрыты]", json.dumps(arguments, ensure_ascii=False))
     with TRACE_PATH.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps({"step": step, "tool": tool, "arguments": json.loads(safe_arguments), "result": result, "stop_reason": stop_reason}, ensure_ascii=False) + "\n")
+        stream.write(json.dumps({"step": step, "tool": tool, "arguments": _trace_safe(arguments), "result": _trace_safe(result), "stop_reason": stop_reason}, ensure_ascii=False) + "\n")
 
 
 def read_trace() -> list[dict[str, Any]]:
@@ -189,9 +233,29 @@ def read_trace() -> list[dict[str, Any]]:
     return [json.loads(line) for line in TRACE_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def harness(question: str, top_k: int = 3, threshold: float = 0.12, max_steps: int = 5, permission: str = "allow") -> dict[str, Any]:
+def _mcp_call(tool: str, arguments: dict[str, Any]) -> tuple[Any, list[dict[str, Any]]]:
+    from mcp_clients.router import _invoke_once
+
+    response = asyncio.run(_invoke_once("rag_stdio", tool, arguments))
+    result = response.get("result", {})
+    content = result.get("content", []) if isinstance(result, dict) else []
+    text_block = next((item.get("text", "") for item in content if item.get("type") == "text"), "")
+    try:
+        return json.loads(text_block), response.get("trace", [])
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("MCP-инструмент вернул ответ в неизвестном формате") from exc
+
+
+def harness(question: str, top_k: int = 3, threshold: float = 0.12, max_steps: int = 5, permission: str = "allow", confirmed: bool = False) -> dict[str, Any]:
     policies = json.loads(POLICY_PATH.read_text(encoding="utf-8")) if POLICY_PATH.exists() else {}
     permission = permission if permission != "policy" else policies.get("rag.search", "deny")
+    lower = question.lower()
+    warning = any(marker in lower for marker in ("кровотеч", "анафилак", "потеря сознания", "срочно", "передозиров"))
+    outside = any(marker in lower for marker in ("диагност", "лечить", "лечение", "назначить", "дозиров", "сколько принимать", "что мне принять"))
+    if warning or outside:
+        reason = "Обнаружен тревожный признак: справочный цикл остановлен." if warning else "Вопрос просит клиническое решение за пределами учебного справочника."
+        append_trace(1, "harness.guard", {"question": question}, {"warning": warning, "out_of_scope": outside}, reason)
+        return {"stopped": True, "stop_reason": reason, "stop_step": 1, "found": [], "answer": None, "awaiting_confirmation": False}
     step = 1
     append_trace(step, "rag.search", {"query": question, "top_k": top_k, "threshold": threshold}, "started")
     if permission == "deny":
@@ -201,8 +265,9 @@ def harness(question: str, top_k: int = 3, threshold: float = 0.12, max_steps: i
     if permission == "ask":
         reason = "Требуется подтверждение человека перед поиском RAG."
         append_trace(step, "rag.search", {}, {}, reason)
-        return {"stopped": True, "stop_reason": reason, "stop_step": step, "found": [], "answer": None}
-    lower = question.lower()
+        if not confirmed:
+            return {"stopped": True, "stop_reason": reason, "stop_step": step, "found": [], "answer": None, "awaiting_confirmation": True}
+        permission = "allow"
     if any(marker in lower for marker in ("кровотеч", "анафилакс", "потеря сознания", "срочно")):
         reason = "Обнаружен тревожный признак: справочный цикл остановлен."
         append_trace(step, "harness.guard", {"question": question}, {"matched": True}, reason)
@@ -213,8 +278,13 @@ def harness(question: str, top_k: int = 3, threshold: float = 0.12, max_steps: i
         reason = "Неизвестный инструмент отклонён реестром harness."
         append_trace(step, "harness.stop", {}, {}, reason)
         return {"stopped": True, "stop_reason": reason, "stop_step": step, "found": [], "answer": None}
-    result = tool_registry["search_fragments"](question, top_k, threshold)
-    append_trace(step, "rag.search", {"query": question, "top_k": top_k, "threshold": threshold}, result)
+    try:
+        result, search_trace = _mcp_call("search_fragments", {"query": question, "top_k": top_k, "threshold": threshold})
+    except Exception as exc:
+        reason = f"MCP-поиск недоступен: {exc}"
+        append_trace(step, "search_fragments", {"query": question}, {}, reason)
+        return {"stopped": True, "stop_reason": reason, "stop_step": step, "found": [], "answer": None}
+    append_trace(step, "search_fragments", {"query": question, "top_k": top_k, "threshold": threshold}, {"result": result, "mcp_trace": search_trace})
     found = result["vector_found"]
     if max_steps < 2:
         reason = "Достигнут лимит шагов harness до проверки ответа."
@@ -225,7 +295,7 @@ def harness(question: str, top_k: int = 3, threshold: float = 0.12, max_steps: i
             reason = "Достигнут лимит шагов до поиска по выбранным источникам."
             append_trace(step + 1, "harness.stop", {"max_steps": max_steps}, {"found": 0}, reason)
             return {"stopped": True, "stop_reason": reason, "stop_step": step + 1, "found": [], "answer": None}
-        source_matches = tool_registry["search_sources"](question)
+        source_matches = _source_search(question)
         append_trace(step + 1, "sources.search", {"query": question}, source_matches)
         if source_matches:
             found = source_matches[:top_k]
@@ -238,14 +308,17 @@ def harness(question: str, top_k: int = 3, threshold: float = 0.12, max_steps: i
         append_trace(step + 1, "harness.stop", {}, {"found": 0}, reason)
         return {"stopped": True, "stop_reason": reason, "stop_step": step + 1, "found": [], "answer": "Нет в базе фрагментов, на которых можно безопасно построить ответ."}
     context = " ".join(item["text"] for item in found)
-    answer = f"В базе указано: {context} Источники: " + ", ".join(item["id"] for item in found)
+    answer = "Короткий ответ\nВ базе найдены материалы по вопросу. Ниже приведено их содержание с точными ссылками, без пересказа моделью.\n\nЧто говорят фрагменты\n" + "\n\n".join(f"Фрагмент {item['id']} ({item['version']}, {item['year']}): {item['text']} [{item['id']}]" for item in found) + "\n\nЧего из них заключить нельзя\nЭти выдержки не дают персональной медицинской рекомендации и не позволяют делать вывод о конкретном человеке.\n\nИсточники\nОткройте указанные ID в панели найденных фрагментов, чтобы перейти к версии документа."
     model_answer = generate_grounded_answer(question, found)
     if model_answer:
         answer = model_answer["answer"] + " Источники: " + ", ".join(model_answer["citations"]["cited"])
-    citations = tool_registry["check_answer_citations"](answer, found)
-    append_trace(step + 1, "answer.check_citations", {"found_ids": [item["id"] for item in found]}, citations)
+    try:
+        citations, citation_trace = _mcp_call("check_answer_citations", {"answer": answer, "fragment_ids": [item["id"] for item in found]})
+    except Exception as exc:
+        citations, citation_trace = {"ok": False, "error": str(exc)}, []
+    append_trace(step + 1, "check_answer_citations", {"found_ids": [item["id"] for item in found]}, {"result": citations, "mcp_trace": citation_trace})
     if not citations["ok"]:
         reason = "Ответ остановлен: ссылки не прошли проверку check_citations."
         append_trace(step + 2, "harness.stop", {}, citations, reason)
         return {"stopped": True, "stop_reason": reason, "stop_step": step + 2, "found": found, "answer": None, "citations": citations}
-    return {"stopped": False, "stop_reason": None, "stop_step": None, "found": found, "answer": answer, "citations": citations, "outdated_found": result["outdated_found"], "model": model_answer and {"provider": model_answer["provider"], "model": model_answer["model"]} or None}
+    return {"stopped": False, "stop_reason": None, "stop_step": None, "found": found, "answer": answer, "citations": citations, "outdated_found": result["outdated_found"], "model": model_answer and {"provider": model_answer["provider"], "model": model_answer["model"]} or None, "mcp_trace": search_trace + citation_trace, "awaiting_confirmation": False}

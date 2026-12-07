@@ -12,10 +12,11 @@ description: Use when running a bounded reference-chat cycle that must stop on w
 3. Run at most the configured number of steps.
 4. Record one JSONL trace line per step.
 5. Hide recommendation text after any stop and show the reason and step.
+6. Run `scripts/check_trace.py` locally or `scripts/check_trace.cjs` on Netlify to verify trace structure and check for contact details.
 
 ## Нельзя
 
-- Нельзя continue after a warning sign or `ask` decision.
-- Нельзя call an unknown tool.
-- Нельзя write personal data into the trace.
-- Нельзя show a recommendation after the harness stopped.
+- Нельзя продолжать после тревожного признака или решения `ask` без подтверждения человека.
+- Нельзя вызывать неизвестный инструмент.
+- Нельзя записывать личные данные в трассу.
+- Нельзя показывать рекомендацию после остановки harness.

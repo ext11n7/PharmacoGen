@@ -2,6 +2,9 @@
   publish = "web"
   functions = "netlify/functions"
 
+[functions]
+  included_files = ["knowledge_base/*.json", "skills/**/*.md", "skills/**/*.cjs", "harness_registry.json", "policies.json"]
+
 [[redirects]]
   from = "/api/investigate"
   to = "/.netlify/functions/investigate"
@@ -35,6 +38,16 @@
 [[redirects]]
   from = "/api/reference/chat"
   to = "/.netlify/functions/reference-chat"
+  status = 200
+
+[[redirects]]
+  from = "/api/reference/skills"
+  to = "/.netlify/functions/reference-skills"
+  status = 200
+
+[[redirects]]
+  from = "/api/reference/skill"
+  to = "/.netlify/functions/reference-skills"
   status = 200
 
 [[redirects]]

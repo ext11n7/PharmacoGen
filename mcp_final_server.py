@@ -5,7 +5,15 @@ from mcp.server import MCPServer
 
 from rag_core import check_citations, search
 
-mcp = MCPServer("pharmacogen-final", description="RAG tools for the PharmacoGen reference chat", version="1.0.0")
+class StrictMCPServer(MCPServer):
+    async def list_tools(self):
+        tools = await super().list_tools()
+        for tool in tools:
+            tool.input_schema["additionalProperties"] = False
+        return tools
+
+
+mcp = StrictMCPServer("pharmacogen-final", description="RAG tools for the PharmacoGen reference chat", version="1.0.0")
 
 
 @mcp.tool()

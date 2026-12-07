@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { handler } = require('../netlify/functions/mcp-call');
+const { run: runReferenceChat, groundedAnswer } = require('../netlify/functions/reference-chat');
 const call = body => handler({ httpMethod: 'POST', body: JSON.stringify(body) });
 
 test('MCP handshake and tool listing come from a real client and server', async () => {
@@ -44,4 +45,68 @@ test('variant comparison is grounded in retrieved annotations and handles no mat
 test('rejects empty input and unavailable transports', async () => {
   assert.equal((await call({ source: 'cloud', tool: 'search_pharmacogenetic_literature_tool', arguments: {} })).statusCode, 400);
   assert.equal((await call({ source: 'external' })).statusCode, 503);
+});
+
+test('reference chat invokes both RAG tools through real MCP packets', async () => {
+  const policies = require('../policies.json');
+  const result = await runReferenceChat({ question: 'Что учитывают для варфарина и CYP2C9?', threshold: 0, permission: 'allow' }, policies);
+  assert.equal(result.citations.ok, true);
+  const packets = result.trace.flatMap(row => row.result?.mcp_trace || []);
+  assert.ok(packets.some(row => row.packet.method === 'initialize'));
+  assert.ok(packets.some(row => row.packet.method === 'tools/list'));
+  assert.deepEqual(new Set(packets.filter(row => row.packet.method === 'tools/call').map(row => row.packet.params.name)), new Set(['search_fragments', 'check_answer_citations']));
+  assert.ok(result.found.every(row => row.current));
+  assert.ok(result.outdated_found.some(row => !row.current));
+});
+
+test('reference chat stops warning questions before any tool call and waits on ask', async () => {
+  const policies = require('../policies.json');
+  const warning = await runReferenceChat({ question: 'У пациента кровотечение, что делать?', permission: 'allow' }, policies);
+  assert.equal(warning.stopped, true);
+  assert.equal(warning.answer, null);
+  assert.equal(warning.trace.some(row => row.result?.mcp_trace), false);
+  const pending = await runReferenceChat({ question: 'Что учитывает CYP2C9?', permission: 'ask' }, policies);
+  assert.equal(pending.awaiting_confirmation, true);
+  assert.equal(pending.answer, null);
+});
+
+test('Groq response is expanded, grounded and checked against retrieved ids', async () => {
+  const oldKey = process.env.GROQ_API_KEY;
+  const oldModel = process.env.PHARMACOGEN_LLM_MODEL;
+  const oldFetch = global.fetch;
+  process.env.GROQ_API_KEY = 'test-key';
+  process.env.PHARMACOGEN_LLM_MODEL = 'qwen/qwen3.8-27b';
+  global.fetch = async (url, options) => {
+    assert.equal(url, 'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(JSON.parse(options.body).model, 'qwen/qwen3.8-27b');
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({
+      answer: 'Короткий ответ\nОбновление CPIC рассматривает CYP2C9 вместе с другими факторами [CPIC-WARFARIN-2017-01].\n\nЧто говорят фрагменты\nТекст ограничивает вывод областью руководства [CPIC-WARFARIN-2017-01].\n\nЧего заключить нельзя\nФрагмент не задаёт персональную дозу [CPIC-WARFARIN-2017-01].\n\nИсточники\nCPIC-WARFARIN-2017-01',
+      citations: ['CPIC-WARFARIN-2017-01'],
+    }) } }] }) };
+  };
+  try {
+    const result = await groundedAnswer('Что говорится в руководстве?', [{ id: 'CPIC-WARFARIN-2017-01', version: '2017', year: 2017, source: 'CPIC', text: 'Тестовый фрагмент.' }]);
+    assert.equal(result.issue, null);
+    assert.equal(result.model, 'qwen/qwen3.8-27b');
+    assert.match(result.answer, /Чего заключить нельзя/);
+  } finally {
+    global.fetch = oldFetch;
+    if (oldKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = oldKey;
+    if (oldModel === undefined) delete process.env.PHARMACOGEN_LLM_MODEL; else process.env.PHARMACOGEN_LLM_MODEL = oldModel;
+  }
+});
+
+test('Groq HTTP failures return a safe diagnostic and preserve the fragment fallback', async () => {
+  const oldKey = process.env.GROQ_API_KEY;
+  const oldFetch = global.fetch;
+  process.env.GROQ_API_KEY = 'test-key';
+  global.fetch = async () => ({ ok: false, status: 401 });
+  try {
+    const failure = await groundedAnswer('вопрос', [{ id: 'CPIC-WARFARIN-2017-01' }]);
+    assert.equal(failure.answer, null);
+    assert.equal(failure.issue, 'http_401');
+  } finally {
+    global.fetch = oldFetch;
+    if (oldKey === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = oldKey;
+  }
 });

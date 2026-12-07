@@ -188,6 +188,12 @@ def ensure_local_network_server() -> None:
 
 
 def _source_server(source: str) -> Any:
+    if source == "rag_stdio":
+        return StdioServerParameters(
+            command=sys.executable,
+            args=["mcp_final_server.py"],
+            cwd=str(ROOT),
+        )
     if source == "stdio":
         return StdioServerParameters(
             command=sys.executable,
@@ -320,7 +326,7 @@ async def _invoke_with_retry(source: str, tool_name: str, arguments: dict[str, A
     key = _cache_key(source, tool_name, arguments)
     with _cache_lock:
         cached = _cache.get(key)
-        if cached and cached[0] > time.monotonic():
+        if source != "rag_stdio" and cached and cached[0] > time.monotonic():
             result = dict(cached[1])
             result["cache_hit"] = True
             return result
@@ -329,7 +335,7 @@ async def _invoke_with_retry(source: str, tool_name: str, arguments: dict[str, A
         try:
             result = await asyncio.wait_for(_invoke_once(source, tool_name, arguments), timeout=15 if source == 'external' else 50)
             result["cache_hit"] = False
-            if _cacheable_response(result):
+            if source != "rag_stdio" and _cacheable_response(result):
                 with _cache_lock:
                     _cache[key] = (time.monotonic() + CACHE_TTL_SECONDS, result)
             return result

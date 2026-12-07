@@ -11,3 +11,37 @@
 .reference-form input:focus{border-color:#0f766e;box-shadow:0 0 0 3px rgba(15,118,110,.14)}
 .reference-form button{height:44px;min-width:132px;padding:0 18px;white-space:nowrap}
 @media(max-width:800px){.reference-form{grid-template-columns:1fr;padding:10px}.reference-form button{width:100%}}
+
+:root{--reference-field:#f0f0ed;--reference-edge:#c9c9c3;--reference-user:#ecece9;--reference-assistant:#f8f8f6}
+body.dark{--reference-field:#292a28;--reference-edge:#4a4b47;--reference-user:#262724;--reference-assistant:#20211f}
+.reference-layout{grid-template-columns:minmax(0,1.65fr) minmax(280px,.85fr);align-items:start;gap:20px}
+.reference-chat,.reference-controls,.reference-trace{min-width:0;padding:24px}
+.reference-chat .content-top{align-items:center}
+.reference-messages{min-width:0}
+.reference-empty{display:grid;place-items:center;min-height:220px;padding:24px;color:var(--muted);text-align:center;line-height:1.6}
+.reference-message{max-width:100%;min-width:0;overflow-wrap:anywhere}
+.reference-message.user{background:var(--reference-user);color:var(--ink)}
+.reference-message.assistant{background:var(--reference-assistant);color:var(--ink)}
+.reference-form{grid-template-columns:minmax(0,1fr) auto;align-items:stretch;background:var(--soft);border-color:var(--reference-edge)}
+.reference-form input{height:48px;background:var(--reference-field);color:var(--ink);border-color:var(--reference-edge)}
+#referenceQuestion{color:var(--ink)!important;-webkit-text-fill-color:var(--ink);caret-color:var(--ink);color-scheme:light dark}
+#referenceQuestion:-webkit-autofill,#referenceQuestion:-webkit-autofill:hover,#referenceQuestion:-webkit-autofill:focus{-webkit-text-fill-color:var(--ink);box-shadow:0 0 0 1000px var(--reference-field) inset;transition:background-color 9999s ease-out}
+.reference-form input::placeholder{color:var(--muted);opacity:1}
+.reference-form input:focus{border-color:var(--ink);box-shadow:0 0 0 3px color-mix(in srgb,var(--ink) 14%,transparent)}
+.reference-form button{height:48px;align-self:stretch}
+.reference-controls input,.reference-controls select{background:var(--reference-field);color:var(--ink);border-color:var(--reference-edge);min-width:0}
+.reference-controls label{line-height:1.4}
+.reference-note{overflow-wrap:anywhere}
+.reference-disclaimer{margin-top:10px;padding:10px 12px;border-left:2px solid var(--ink);color:var(--ink);background:var(--soft);font-size:12px;line-height:1.55}
+.reference-message.assistant{white-space:pre-line}
+.reference-message.assistant::after{display:block;margin-top:12px;padding-top:9px;border-top:1px solid var(--reference-edge);font-size:11px;line-height:1.45;color:var(--muted);white-space:normal}
+html[lang="ru"] .reference-message.assistant::after{content:"Учебный справочник. Не является медицинской рекомендацией."}
+html[lang="en"] .reference-message.assistant::after{content:"Educational reference only. Not medical advice."}
+.reference-trace pre{margin:14px 0 0;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--ink);font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
+.reference-model{display:block;margin-top:12px;color:var(--muted);font-size:11px;line-height:1.5}
+.reference-model-fallback{border-left:2px solid var(--reference-edge);padding-left:9px}
+.reference-form button:focus-visible,.reference-chat button:focus-visible,.reference-controls input:focus-visible,.reference-controls select:focus-visible{outline:3px solid color-mix(in srgb,var(--ink) 22%,transparent);outline-offset:2px}
+.connection-list label.is-disabled{opacity:.42;cursor:not-allowed}
+.skill-panel{margin-top:18px;padding:24px;min-width:0}.skill-panel h2{margin:8px 0 0;font-size:20px}.skill-panel>p{max-width:760px;color:var(--muted);font-size:13px;line-height:1.6}.skill-controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.skill-controls label,#skillInputs label{display:grid;gap:7px;min-width:0;color:var(--muted);font-size:12px}.skill-controls select,#skillInputs input,#skillInputs textarea{width:100%;min-width:0;background:var(--reference-field);color:var(--ink);border:1px solid var(--reference-edge);border-radius:7px;padding:11px;font:inherit}.skill-actions{display:flex;gap:10px;margin-top:15px}.skill-output{max-height:320px;overflow:auto;margin:16px 0 0;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--ink);font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}#skillInputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}#skillInputs label:first-child:last-child{grid-column:1/-1}@media(max-width:800px){.skill-controls,#skillInputs{grid-template-columns:1fr}.skill-actions{flex-direction:column}.skill-actions button{width:100%}}
+@media(max-width:920px){.reference-layout{grid-template-columns:1fr}}
+@media(max-width:800px){.reference-form{grid-template-columns:1fr}.reference-form button{width:100%}}

@@ -1,0 +1,8 @@
+{
+  "tools": [
+    {"name": "scan", "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false}},
+    {"name": "catalog", "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false}},
+    {"name": "read_skill", "inputSchema": {"type": "object", "properties": {"skill": {"type": "string", "enum": ["rag-research", "safety-harness"]}, "level": {"type": "integer", "enum": [1, 2]}}, "required": ["skill", "level"], "additionalProperties": false}},
+    {"name": "run_script", "inputSchema": {"type": "object", "properties": {"skill": {"type": "string", "enum": ["rag-research", "safety-harness"]}, "script": {"type": "string", "enum": ["search_fragments.py", "check_citations.py", "check_trace.py", "search_fragments.cjs", "check_citations.cjs", "check_trace.cjs"]}, "args": {"type": "array", "items": {"type": "string"}, "maxItems": 20}, "input": {"type": "string", "maxLength": 20000}}, "required": ["skill", "script"], "additionalProperties": false}}
+  ]
+}

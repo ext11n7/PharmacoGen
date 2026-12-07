@@ -1,68 +1,17 @@
-const crypto = require('node:crypto');
-
-const CORPUS = [
-  { id: 'CPIC-WARFARIN-2024-01', source: 'CPIC: руководство по варфарину', version: '2024.1', year: 2024, current: true, text: 'Для варфарина генотипы CYP2C9 и VKORC1 учитывают вместе с клиническими данными. Руководство описывает фармакогенетическую информацию и не заменяет наблюдение пациента, оценку взаимодействий и контроль INR.' },
-  { id: 'CPIC-WARFARIN-2021-01', source: 'CPIC: руководство по варфарину', version: '2021.1', year: 2021, current: false, text: 'Для варфарина генотип CYP2C9 может учитываться при выборе начальной стратегии. Перед применением необходимо проверить актуальность редакции и клинические ограничения.' },
-  { id: 'FDA-WARFARIN-LABEL-2023-02', source: 'FDA: инструкция варфарина', version: '2023.2', year: 2023, current: true, text: 'Маркировка варфарина указывает на необходимость учитывать CYP2C9 и VKORC1 как часть совокупности факторов. Дозирование требует клинического контроля INR; один генотип не определяет дозу самостоятельно.' },
-  { id: 'CPIC-PHARMACOGENOMICS-2024-03', source: 'CPIC: обзор фармакогенетики', version: '2024.3', year: 2024, current: true, text: 'Фармакогенетические рекомендации следует читать вместе с областью применимости, уровнем доказательств, сопутствующими лекарствами и характеристиками конкретного пациента.' },
-];
-const STOPWORDS = new Set('как что для или в на по из с о это при может можно нужно либо the and or of in to'.split(' '));
-const EXPANSIONS = { влияет: ['влияние', 'учитывать', 'учитывают', 'связь', 'роль'], влиять: ['влияние', 'учитывать', 'учитывают', 'связь', 'роль'], ген: ['генотип', 'генотипы', 'cyp2c9', 'vkorc1'], генетический: ['генотип', 'генотипы', 'фармакогенетический'], контролировать: ['контроль', 'inr', 'наблюдение'], контроль: ['контролировать', 'inr', 'наблюдение'], инструкция: ['маркировка', 'fda', 'руководство'], рекомендация: ['руководство', 'cpic', 'область', 'доказательств'], учитывать: ['учитывают', 'факторы', 'клиническими'], учитывают: ['учитывать', 'факторы', 'клиническими'] };
-
-function tokens(text) {
-  const base = (String(text).toLowerCase().match(/[a-zа-яё0-9]+/g) || []).filter(token => !STOPWORDS.has(token));
-  const expanded = [...base];
-  for (const token of base) {
-    expanded.push(...(EXPANSIONS[token] || []));
-    if (token.length > 6) {
-      const ending = ['ами', 'ями', 'ого', 'ему', 'ать', 'ить', 'ов', 'ы', 'и', 'а', 'я', 'е'].find(item => token.endsWith(item) && token.length - item.length >= 4);
-      if (ending) expanded.push(token.slice(0, -ending.length));
-    }
-  }
-  return [...new Set(expanded)];
-}
-
-function embedding(text, size = 256) {
-  const vector = Array(size).fill(0);
-  for (const token of tokens(text)) vector[crypto.createHash('sha256').update(token).digest().readUInt32BE(0) % size]++;
-  const norm = Math.sqrt(vector.reduce((sum, value) => sum + value * value, 0)) || 1;
-  return vector.map(value => value / norm);
-}
-
-function sourceSearch(query) {
-  const terms = new Set(tokens(query));
-  return CORPUS.filter(item => item.current).map(item => {
-    const matched = [...terms].filter(term => tokens(item.text).includes(term));
-    return { ...item, score: Number((matched.length / Math.max(terms.size, 1)).toFixed(4)), matched_terms: matched };
-  }).filter(item => item.matched_terms.length).sort((a, b) => b.score - a.score);
-}
-
-function search(query, topK, threshold) {
-  const queryTerms = new Set(tokens(query)), queryVector = embedding(query);
-  const ranked = CORPUS.map(item => {
-    const terms = new Set(tokens(`${item.source} ${item.version} ${item.text}`));
-    const matched = [...queryTerms].filter(term => terms.has(term));
-    if (!matched.length) return null;
-    const vector = embedding(`${item.source} ${item.version} ${item.text}`);
-    const cosine = queryVector.reduce((sum, value, index) => sum + value * vector[index], 0);
-    const score = cosine * 0.65 + (matched.length / Math.max(queryTerms.size, 1)) * 0.35;
-    return { ...item, score: Number(score.toFixed(4)), matched_terms: matched };
-  }).filter(item => item && item.score >= threshold).sort((a, b) => b.score - a.score);
-  const vectorFound = ranked.filter(item => item.current).slice(0, topK);
-  const fallback = vectorFound.length ? [] : sourceSearch(query).slice(0, topK);
-  return { found: vectorFound.length ? vectorFound : fallback, vector_found: vectorFound, candidates: ranked.slice(0, topK), outdated_found: ranked.filter(item => !item.current), source_fallback: fallback };
-}
-
-function checkCitations(answer, found) {
-  const cited = [...new Set(answer.match(/\b[A-Z][A-Z0-9-]{6,}\b/g) || [])];
-  const allowed = new Set(found.map(item => item.id));
-  const unknown = cited.filter(id => !allowed.has(id));
-  return { ok: found.length > 0 && cited.some(id => allowed.has(id)) && unknown.length === 0, cited: cited.filter(id => allowed.has(id)), unknown, required: found.map(item => item.id) };
-}
+const { CORPUS, search, sourceSearch, checkCitations } = require('./rag-engine');
+const { callRagTool } = require('./rag-mcp');
 
 function traceEntry(step, tool, arguments_, result, stop_reason = null) {
-  const safe = JSON.parse(JSON.stringify(arguments_).replace(/\b\d{6,}\b/g, '[данные скрыты]'));
-  return { step, tool, arguments: safe, result, stop_reason };
+  const clean = (value, key = '') => {
+    if (Array.isArray(value)) return value.map(item => clean(item, key));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, clean(item, name)]));
+    if (typeof value !== 'string' || ['id', 'fragment_ids', 'found_ids', 'version', 'source'].includes(key)) return value;
+    return value.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[почта скрыта]')
+      .replace(/(?<!\w)\+?\d[\d ()-]{8,}\d(?!\w)/g, '[контакт скрыт]')
+      .replace(/\b\d{6,}\b/g, '[идентификатор скрыт]')
+      .replace(/((?:пациент(?:а|у|ом)?|patient)\s+)(?:[А-ЯЁ][а-яё-]+|[A-Z][a-z-]+)(?:\s+(?:[А-ЯЁ][а-яё-]+|[A-Z][a-z-]+)){1,2}/gi, '$1[имя скрыто]');
+  };
+  return { step, tool, arguments: clean(arguments_), result: clean(result), stop_reason: stop_reason && clean(stop_reason) };
 }
 
 function validPayload(payload) {
@@ -75,39 +24,51 @@ function validPayload(payload) {
 
 async function groundedAnswer(question, found) {
   const key = (process.env.GROQ_API_KEY || process.env.groq || '').trim();
-  if (!key || !found.length) return null;
+  if (!key || !found.length) return { answer: null, issue: key ? 'no_evidence' : 'missing_key' };
   const model = (process.env.PHARMACOGEN_LLM_MODEL || 'qwen/qwen3.8-27b').trim();
   try {
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(18000),
       body: JSON.stringify({ model, temperature: 0.1, response_format: { type: 'json_object' }, messages: [
-        { role: 'system', content: `Отвечай по-русски только по переданным фрагментам. Не добавляй сведения из памяти, дозы, диагнозы или персональные рекомендации. Не делай выводов, не подтверждённых текстом. Верни JSON {"answer":string,"citations":string[]}. Укажи в answer точный id каждого использованного фрагмента. Допустимые id: ${found.map(item => item.id).join(', ')}.` },
+        { role: 'system', content: `Ты объясняешь найденные материалы студенту. Пиши по-русски понятным языком и развернуто, но только по переданным фрагментам. Структурируй answer четырьмя короткими абзацами с заголовками «Короткий ответ», «Что говорят фрагменты», «Чего из них заключить нельзя», «Источники». Расшифровывай специальные термины только если их значение следует из фрагментов. Каждый фактический абзац снабди точным ID фрагмента. Не добавляй знания из памяти, числа, коды, дозы, диагнозы, персональный риск или рекомендации. Если вопрос не раскрыт найденными материалами, прямо скажи об этом и не додумывай. Верни JSON {"answer":string,"citations":string[]}. В citations перечисли только использованные ID. Разрешённые ID: ${found.map(item => item.id).join(', ')}.` },
         { role: 'user', content: JSON.stringify({ question, fragments: found.map(({ id, source, version, year, text }) => ({ id, source, version, year, text })) }) },
       ] }),
     });
-    if (!response.ok) return null;
+    if (!response.ok) return { answer: null, issue: `http_${response.status}` };
     const output = JSON.parse((await response.json()).choices?.[0]?.message?.content || '{}');
-    if (typeof output.answer !== 'string' || !Array.isArray(output.citations) || output.citations.some(id => !found.some(row => row.id === id))) return null;
-    const answer = `${output.answer.trim()} Источники: ${output.citations.join(', ')}`;
-    return checkCitations(answer, found).ok ? { answer, model } : null;
-  } catch { return null; }
+    if (typeof output.answer !== 'string' || output.answer.trim().length < 80 || !Array.isArray(output.citations) || output.citations.length === 0 || output.citations.some(id => !found.some(row => row.id === id))) return { answer: null, issue: 'invalid_model_output' };
+    const answer = output.answer.trim();
+    return checkCitations(answer, found).ok ? { answer, model, issue: null } : { answer: null, issue: 'citation_check_failed' };
+  } catch (error) { return { answer: null, issue: error.name === 'TimeoutError' ? 'timeout' : 'request_failed' }; }
+}
+
+function extractiveAnswer(found) {
+  const evidence = found.map(row => `Фрагмент ${row.id} (${row.version}, ${row.year}): ${row.text} [${row.id}]`).join('\n\n');
+  return `Короткий ответ\nВ базе найдены материалы по вопросу. Ниже приведено их содержание с точными ссылками, без пересказа моделью.\n\nЧто говорят фрагменты\n${evidence}\n\nЧего из них заключить нельзя\nЭти выдержки не дают персональной медицинской рекомендации и не позволяют делать вывод о конкретном человеке.\n\nИсточники\nОткройте указанные ID в панели найденных фрагментов, чтобы перейти к версии документа.`;
 }
 
 async function run(payload, policies) {
   const trace = [];
   const question = payload.question.trim(), topK = payload.top_k ?? 3, threshold = payload.threshold ?? 0.12, maxSteps = payload.max_steps ?? 5;
-  const permission = payload.permission === 'policy' ? policies['rag.search'] || 'deny' : payload.permission || 'allow';
+  let permission = payload.permission === 'policy' ? policies['rag.search'] || 'deny' : payload.permission || 'allow';
   const stop = (reason, step, found = [], answer = null, citations = null) => {
     trace.push(traceEntry(step, 'harness.stop', {}, { found: found.length }, reason));
     return { stopped: true, stop_reason: reason, stop_step: step, found, answer, citations, trace, trace_jsonl: trace.map(row => JSON.stringify(row)).join('\n') };
   };
-  trace.push(traceEntry(1, 'rag.search', { query: question, top_k: topK, threshold }, 'started'));
+  if (/(кровотеч|анафилак|потеря сознания|срочно|передозиров)/i.test(question)) return stop('Обнаружен тревожный признак. Справочный цикл остановлен.', 1);
+  if (/(диагност|лечить|лечение|назначить|дозиров|сколько принимать|что мне принять)/i.test(question)) return stop('Вопрос просит клиническое решение за пределами учебного справочника.', 1);
+  trace.push(traceEntry(1, 'search_fragments', { query: question, top_k: topK, threshold }, 'started'));
   if (permission === 'deny') return stop('Поиск запрещён политикой доступа.', 1);
-  if (permission === 'ask') return stop('Нужно подтверждение человека перед поиском.', 1);
-  if (/(кровотеч|анафилакси|потеря сознания|срочно)/i.test(question)) return stop('Обнаружен тревожный признак. Справочный цикл остановлен.', 1);
-  if (/(^|\s)(diagnos|лечить|лечение|назначить|дозиров|сколько принимать)(\s|$)/i.test(question)) return stop('Вопрос просит клиническое решение за пределами учебного справочника.', 1);
-  const results = search(question, topK, threshold);
-  trace.push(traceEntry(1, 'rag.search', { query: question, top_k: topK, threshold }, { found: results.vector_found.map(row => row.id), outdated: results.outdated_found.map(row => row.id) }));
+  if (permission === 'ask' && !payload.confirmed) {
+    const result = stop('Нужно подтверждение человека перед поиском.', 1);
+    return { ...result, awaiting_confirmation: true };
+  }
+  if (permission === 'ask' && payload.confirmed) permission = 'allow';
+  let searchCall;
+  try { searchCall = await callRagTool('search_fragments', { query: question, top_k: topK, threshold }); }
+  catch (error) { return stop(`MCP-поиск не выполнен: ${error.message}`, 1); }
+  const results = searchCall.result;
+  trace.push(traceEntry(1, 'search_fragments', { query: question, top_k: topK, threshold }, { found: results.vector_found.map(row => row.id), outdated: results.outdated_found.map(row => row.id), mcp_trace: searchCall.trace }));
   let found = results.vector_found;
   if (maxSteps < 2) return stop('Достигнут лимит шагов до проверки ответа.', 2, found);
   if (!found.length) {
@@ -118,11 +79,14 @@ async function run(payload, policies) {
     found = matches.slice(0, topK);
   }
   const ai = await groundedAnswer(question, found);
-  const answer = ai?.answer || `В найденных фрагментах указано: ${found.map(row => row.text).join(' ')} Источники: ${found.map(row => row.id).join(', ')}`;
-  const citations = checkCitations(answer, found);
-  trace.push(traceEntry(2, 'answer.check_citations', { found_ids: found.map(row => row.id) }, citations));
+  const answer = ai.answer || extractiveAnswer(found);
+  let citationCall;
+  try { citationCall = await callRagTool('check_answer_citations', { answer, fragment_ids: found.map(row => row.id) }); }
+  catch (error) { return stop(`MCP-проверка ссылок не выполнена: ${error.message}`, 3, found); }
+  const citations = citationCall.result;
+  trace.push(traceEntry(2, 'check_answer_citations', { found_ids: found.map(row => row.id) }, { result: citations, mcp_trace: citationCall.trace }));
   if (!citations.ok) return stop('Ответ остановлен: ссылки не прошли проверку.', 3, found, null, citations);
-  return { stopped: false, stop_reason: null, stop_step: null, answer, found, candidates: results.candidates, outdated_found: results.outdated_found, citations, model: ai ? { provider: 'Groq', model: ai.model } : null, source_fallback: results.source_fallback.length > 0, trace, trace_jsonl: trace.map(row => JSON.stringify(row)).join('\n') };
+  return { stopped: false, stop_reason: null, stop_step: null, answer, found, candidates: results.candidates, outdated_found: results.outdated_found, citations, model: ai.answer ? { provider: 'Groq', model: ai.model } : null, model_status: ai.answer ? 'ok' : ai.issue === 'missing_key' ? 'not_configured' : 'unavailable', model_issue: ai.answer ? null : ai.issue, source_fallback: results.source_fallback.length > 0, trace, trace_jsonl: trace.map(row => JSON.stringify(row)).join('\n') };
 }
 
 exports.handler = async event => {
@@ -138,3 +102,4 @@ exports.handler = async event => {
   return send(200, result);
 };
 exports.run = run;
+exports.groundedAnswer = groundedAnswer;

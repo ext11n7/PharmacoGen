@@ -201,6 +201,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/reference/trace":
             self._send(json.dumps({"trace": read_trace()}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
             return
+        if path == "/api/reference/skills":
+            from skills_runtime import catalog, scan
+            self._send(json.dumps({"scan": scan(), "catalog": catalog()}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            return
         if path == "/api/mcp/catalog":
             try:
                 from mcp_clients.router import list_mcp_catalog
@@ -265,7 +269,23 @@ class Handler(BaseHTTPRequestHandler):
                 question = str(payload.get("question", "")).strip()
                 if not question:
                     raise ValueError("Введите вопрос")
-                result = harness(question, int(payload.get("top_k", 3)), float(payload.get("threshold", 0.12)), int(payload.get("max_steps", 5)), str(payload.get("permission", "allow")))
+                result = harness(question, int(payload.get("top_k", 3)), float(payload.get("threshold", 0.12)), int(payload.get("max_steps", 5)), str(payload.get("permission", "allow")), bool(payload.get("confirmed", False)))
+                self._send(json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+            except (ValueError, TypeError) as exc:
+                self._send(json.dumps({"error": str(exc)}, ensure_ascii=False).encode(), "application/json; charset=utf-8", 400)
+            return
+        if path == "/api/reference/skill":
+            try:
+                from skills_runtime import invoke
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > 30_000:
+                    raise ValueError("Запрос к skill слишком велик")
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                tool = str(payload.get("tool", ""))
+                arguments = payload.get("arguments", {})
+                if not isinstance(arguments, dict):
+                    raise ValueError("Параметры инструмента должны быть объектом")
+                result = invoke(tool, arguments, bool(payload.get("confirmed", False)))
                 self._send(json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
             except (ValueError, TypeError) as exc:
                 self._send(json.dumps({"error": str(exc)}, ensure_ascii=False).encode(), "application/json; charset=utf-8", 400)
