@@ -9,6 +9,19 @@ test('Netlify exposes both skills and deterministic scripts', async () => {
   assert.ok(body.catalog.every(skill => skill.scripts.length > 0));
 });
 
+test('Netlify read_skill returns readable levels without YAML metadata', async () => {
+  for (const [level, expected] of [[1, 'Use when answering'], [2, '## Steps']]) {
+    const response = await endpoint.handler({ httpMethod: 'POST', body: JSON.stringify({
+      tool: 'read_skill', arguments: { skill: 'rag-research', level },
+    }) });
+    const body = JSON.parse(response.body);
+    assert.equal(response.statusCode, 200);
+    assert.equal(body.result.title, 'RAG research');
+    assert.match(body.result.content, new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.doesNotMatch(body.result.content, /^---/);
+  }
+});
+
 test('Netlify skill handler runs the RAG search script and returns trace', async () => {
   const response = await endpoint.handler({ httpMethod: 'POST', body: JSON.stringify({
     tool: 'run_script', arguments: { skill: 'rag-research', script: 'search_fragments.cjs', args: ['warfarin', 'CYP2C9'] },

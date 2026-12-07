@@ -37,7 +37,10 @@ def read_skill(name: str, level: int = 1) -> str:
     if name not in {item["name"] for item in catalog()}:
         raise ValueError("Неизвестный skill")
     text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
-    return text if level == 2 else text.split("## Steps", 1)[0].strip()
+    content = re.sub(r"\A---\s*\n[\s\S]*?\n---\s*\n?", "", text).strip()
+    if level == 2:
+        return content
+    return next(item["description"] for item in catalog() if item["name"] == name)
 
 
 def run_script(skill: str, script: str, *, args: list[str] | None = None, input_text: str = "") -> str:

@@ -105,6 +105,9 @@ def test_skills_are_catalogued_and_scripts_scoped():
     from skills_runtime import scan
     assert {item["name"] for item in catalog()} == {"rag-research", "safety-harness"}
     assert scan()["count"] == 2
+    assert "name: rag-research" not in read_skill("rag-research", 1)
+    assert "Use when answering" in read_skill("rag-research", 1)
+    assert "name: rag-research" not in read_skill("rag-research", 2)
     assert "Нельзя" in read_skill("rag-research", 2)
     import json
     assert json.loads(run_script("rag-research", "search_fragments.py", args=["warfarin CYP2C9"]))["found"]

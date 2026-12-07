@@ -57,7 +57,11 @@ function invoke(tool, args, confirmed) {
     const skill = getCatalog().find(item => item.name === args.skill);
     if (!skill) throw new Error('Неизвестный skill.');
     const text = fs.readFileSync(path.join(SKILLS, args.skill, 'SKILL.md'), 'utf8');
-    result = { skill: args.skill, level: args.level, content: args.level === 2 ? text : text.split('## Steps')[0].trim() };
+    const body = text.replace(/^---\s*\n[\s\S]*?\n---\s*\n?/, '').trim();
+    const heading = body.match(/^#\s+(.+)$/m)?.[1] || args.skill;
+    result = args.level === 2
+      ? { skill: args.skill, level: args.level, title: heading, content: body }
+      : { skill: args.skill, level: args.level, title: heading, content: skill.description };
   } else if (tool === 'run_script') {
     const skill = getCatalog().find(item => item.name === args.skill);
     if (!skill || !skill.scripts.includes(args.script)) throw new Error('Разрешены только скрипты из scripts выбранного skill.');
